@@ -5850,3 +5850,13 @@ hadde da allerede funnet riktig forskyvning på 0,05 ms nær. Ingen fixture hadd
 - **Gjenstår:** overlapper klippet så lite at ingen av de fem segmentene treffer overlappet, blir
   det fortsatt avvist. Ett stille eller forstyrret segment midt i et klipp kan også velte hele
   klippet. Det er et terskelspørsmål og er ikke rørt her.
+
+## D-104 — Delte kameraopptak tåler at halene så vidt overlapper
+
+`evict_device_overlaps` hadde null slingringsmonn. Kameraer som deler et langt opptak, skriver gjerne
+litt lyd forbi skjøten. Med 20 ms hale ble 2 av 3 deler kastet som `device_overlap`, også ved PSR over 90.
+
+- **Nå:** opptil 0,5 s overlapp mellom klipp fra samme enhet regnes som at de følger etter hverandre.
+  Større overlapp avvises som før.
+- **Eksporten** korter inn halen på det første klippet, så to klipp aldri ligger oppå hverandre i
+  samme spor. Flerspors lyddumper (D-050) overlapper helt og røres ikke.

@@ -131,6 +131,15 @@ fn admissible(m: &crate::correlate::ClipMatch, clip_samples: usize, min_psr: f64
     }
 }
 
+/// D-104: how far consecutive clips from one camera may run into each other and still count
+/// as sequential.
+///
+/// A camera that splits a long recording writes each file's audio a little past the cut, and
+/// the container reports the longer stream. With no slack, 20 ms of tail was "a physical
+/// impossibility" and threw out whole chapters of a service. Half a second is far more than a
+/// codec tail and far less than two takes that really collide.
+pub(crate) const SEQUENTIAL_SLACK_SECONDS: f64 = 0.5;
+
 /// What one clip-against-anchor comparison concluded.
 struct Judged {
     m: crate::correlate::ClipMatch,
@@ -726,7 +735,7 @@ fn evict_device_overlaps(
                 continue;
             };
             let end = placements[current].offset_seconds + duration_of(&placements[current].file);
-            if end <= placements[next].offset_seconds {
+            if end <= placements[next].offset_seconds + SEQUENTIAL_SLACK_SECONDS {
                 held = Some(next);
                 continue;
             }
@@ -1133,6 +1142,22 @@ mod tests {
         assert_eq!(evicted[0].file, PathBuf::from("/b.mp4"));
         assert_eq!(evicted[0].reason, UnsyncedReason::DeviceOverlap);
         assert_eq!(placements.len(), 1);
+    }
+
+    #[test]
+    fn chapters_whose_tails_run_into_each_other_are_all_kept() {
+        let names = ["/GX01.mp4", "/GX02.mp4", "/GX03.mp4"];
+        let candidates: Vec<_> = names
+            .iter()
+            .map(|n| candidate(n, "cam", 200.02, true))
+            .collect();
+        let mut placements = vec![
+            placement(names[0], "cam", 50.0, 0.7),
+            placement(names[1], "cam", 250.0, 0.8),
+            placement(names[2], "cam", 450.0, 0.9),
+        ];
+        assert!(evict_device_overlaps(&mut placements, &candidates).is_empty());
+        assert_eq!(placements.len(), 3);
     }
 
     #[test]
