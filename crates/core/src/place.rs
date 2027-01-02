@@ -196,11 +196,137 @@ fn match_and_judge(
             admitted: true,
         });
     }
+    if let Some(m) = match_consensus(correlator, clip, anchor, min_psr) {
+        return Some(Judged {
+            m,
+            evidence_samples: clip.len(),
+            admitted: true,
+        });
+    }
     Some(Judged {
         m: whole,
         evidence_samples: clip.len(),
         admitted: false,
     })
+}
+
+/// D-105: how many points a long clip is read at when five did not settle it.
+const CONSENSUS_SEGMENTS: usize = *crate::correlate::SEGMENT_COUNT_RANGE.end();
+/// D-105: the fewest points that must agree, and the share of those inside the anchor.
+const CONSENSUS_MIN_AGREEING: usize = 8;
+const CONSENSUS_MIN_SHARE: f64 = 2.0 / 3.0;
+/// D-105: how far from one clock line a point may sit and still agree with it. Microphones
+/// across a church hear the same note tens of milliseconds apart, depending on who plays.
+const CONSENSUS_TOLERANCE_SECONDS: f64 = 0.05;
+
+/// The last hearing for a long clip: do most points along it describe one clock?
+///
+/// The regular gate takes the weakest of five points, so one stretch of applause or silence
+/// refused a 90-minute camera whose other points agreed to the millisecond. Unrelated audio
+/// cannot produce agreement: each point picks its offset freely from the whole anchor, so
+/// eight landing within 50 ms of one line is not luck.
+///
+/// A produced edit *can* agree with itself for long stretches, which is what the refusal of
+/// rival groups is for: two dissenting points that agree with each other are a second cut.
+fn match_consensus(
+    correlator: &mut Correlator,
+    clip: &[f32],
+    anchor: &[f32],
+    min_psr: f64,
+) -> Option<crate::correlate::ClipMatch> {
+    let seg = crate::correlate::segment_length(clip.len());
+    // Overlapping windows would be the same evidence counted twice.
+    if clip.len() < CONSENSUS_SEGMENTS * seg || anchor.len() < seg {
+        return None;
+    }
+    let m = correlator.match_clip(clip, anchor, CONSENSUS_SEGMENTS)?;
+    let agreed = consensus(&m.segments, anchor.len(), seg)?;
+
+    let mut psrs: Vec<f64> = agreed.iter().map(|s| s.psr).collect();
+    psrs.sort_by(f64::total_cmp);
+    let psr = psrs[psrs.len() / 2];
+    let clock = drift::measure(&agreed, clip.len())?;
+    if !clock.credible() || psr < min_psr * CREDIBLE_EVIDENCE_PSR_FACTOR {
+        return None;
+    }
+    // Read the fitted line where five evenly spread points would have had their median.
+    let n = agreed.len() as f64;
+    let mean_start = agreed.iter().map(|s| s.start_in_clip as f64).sum::<f64>() / n;
+    let mean_offset = agreed.iter().map(|s| s.offset_samples).sum::<f64>() / n;
+    let middle = (clip.len() - seg) as f64 / 2.0;
+    Some(crate::correlate::ClipMatch {
+        offset_samples: mean_offset + clock.ppm * 1e-6 * (middle - mean_start),
+        psr,
+        mad_ms: clock.residual_mad_ms,
+        consistent: true,
+        segments: agreed,
+    })
+}
+
+/// The points describing one believable clock, if they are a clear majority and nothing else
+/// in the clip argues for a different one.
+fn consensus(
+    segments: &[crate::correlate::SegmentMatch],
+    anchor_len: usize,
+    seg: usize,
+) -> Option<Vec<crate::correlate::SegmentMatch>> {
+    let tolerance = CONSENSUS_TOLERANCE_SECONDS * f64::from(ANALYSIS_RATE);
+    let residual = |s: &crate::correlate::SegmentMatch, at: (f64, f64, f64)| -> f64 {
+        (s.offset_samples - (at.1 + at.2 * (s.start_in_clip as f64 - at.0))).abs()
+    };
+
+    // Every pair of points proposes a clock; the one most points agree with wins.
+    let mut best: Option<(usize, f64, (f64, f64, f64))> = None;
+    for (i, a) in segments.iter().enumerate() {
+        for b in segments.iter().skip(i + 1) {
+            let span = b.start_in_clip as f64 - a.start_in_clip as f64;
+            if span <= 0.0 {
+                continue;
+            }
+            let slope = (b.offset_samples - a.offset_samples) / span;
+            if slope.abs() * 1e6 > drift::MAX_CREDIBLE_DRIFT_PPM {
+                continue;
+            }
+            let line = (a.start_in_clip as f64, a.offset_samples, slope);
+            let near = segments.iter().map(|s| residual(s, line));
+            let (count, error) = near
+                .filter(|r| *r <= tolerance)
+                .fold((0usize, 0.0), |(c, e), r| (c + 1, e + r));
+            if best.is_none_or(|(c, e, _)| count > c || (count == c && error < e)) {
+                best = Some((count, error, line));
+            }
+        }
+    }
+    let (_, _, line) = best?;
+
+    let (agreed, dissent): (
+        Vec<&crate::correlate::SegmentMatch>,
+        Vec<&crate::correlate::SegmentMatch>,
+    ) = segments
+        .iter()
+        .partition(|s| residual(s, line) <= tolerance);
+    // A point whose place on the winning clock lies outside the anchor had nothing to match.
+    let heard: Vec<_> = dissent
+        .into_iter()
+        .filter(|s| {
+            let at = s.start_in_clip as f64;
+            let start = at + line.1 + line.2 * (at - line.0);
+            start >= 0.0 && start + seg as f64 <= anchor_len as f64
+        })
+        .collect();
+    let total = agreed.len() + heard.len();
+    if agreed.len() < CONSENSUS_MIN_AGREEING
+        || (agreed.len() as f64) < CONSENSUS_MIN_SHARE * total as f64
+    {
+        return None;
+    }
+    let rival = heard.iter().enumerate().any(|(i, a)| {
+        heard.iter().skip(i + 1).any(|b| {
+            (a.offset_samples - b.offset_samples).abs() <= tolerance
+                && residual(a, line) > 2.0 * tolerance
+        })
+    });
+    (!rival).then(|| agreed.into_iter().copied().collect())
 }
 
 /// The part of a clip that lies inside an anchor when the clip sits at `offset` samples, or
@@ -1142,6 +1268,50 @@ mod tests {
         assert_eq!(evicted[0].file, PathBuf::from("/b.mp4"));
         assert_eq!(evicted[0].reason, UnsyncedReason::DeviceOverlap);
         assert_eq!(placements.len(), 1);
+    }
+
+    /// Fifteen points a minute apart, at the given offsets in seconds.
+    fn points(offsets: [f64; 15]) -> Vec<crate::correlate::SegmentMatch> {
+        offsets
+            .iter()
+            .enumerate()
+            .map(|(i, o)| crate::correlate::SegmentMatch {
+                start_in_clip: i * 60 * ANALYSIS_RATE as usize,
+                offset_samples: o * f64::from(ANALYSIS_RATE),
+                psr: 14.0,
+            })
+            .collect()
+    }
+
+    fn agreeing(offsets: [f64; 15]) -> Option<usize> {
+        let rate = ANALYSIS_RATE as usize;
+        consensus(&points(offsets), 5_000 * rate, 20 * rate).map(|a| a.len())
+    }
+
+    #[test]
+    fn a_clear_majority_outvotes_stray_points_but_not_a_second_cut() {
+        let mut o = [250.0; 15];
+        assert_eq!(agreeing(o), Some(15));
+        // Applause, silence and a door: three strays that agree with nobody.
+        (o[2], o[7], o[11]) = (1_900.0, -700.0, 3_100.0);
+        assert_eq!(agreeing(o), Some(12));
+        // Two of them now agree with each other, which is what a cut looks like.
+        o[7] = 1_900.0;
+        assert_eq!(agreeing(o), None);
+    }
+
+    #[test]
+    fn points_outside_the_anchor_do_not_count_against_the_majority() {
+        // The clip starts 200 s before the anchor: its first four points heard nothing.
+        let mut o = [-200.0; 15];
+        (o[0], o[1], o[2], o[3]) = (900.0, 2_000.0, 31.0, 1_200.0);
+        assert_eq!(agreeing(o), Some(11));
+    }
+
+    #[test]
+    fn scattered_points_never_reach_a_majority() {
+        let o = std::array::from_fn(|i| ((i * 7_919) % 4_001) as f64);
+        assert_eq!(agreeing(o), None);
     }
 
     #[test]
