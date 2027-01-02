@@ -234,17 +234,25 @@ export const Clip = memo(function Clip({
         : timeSource === "modified"
           ? t.presyncSourceModified
           : null;
+  // WCAG 2.5.3, label in name: what a sighted operator reads on the box has to be in the
+  // name a voice user says. When the status is drawn as words next to the filename, those
+  // words join the filename here, in the order they stand on screen. The icon form and a
+  // bare filename need nothing: the name already starts with the filename.
+  const spokenName =
+    !hairline && chrome.status === "text" && status.kind !== "none"
+      ? `${name} ${status.label}`
+      : name;
   const presyncLabel = sequential
-    ? `${name}, ${t.presyncSourceNone}`
+    ? `${spokenName}, ${t.presyncSourceNone}`
     : sourceWords !== null
-      ? `${name}, ${t.presyncStart} ${formatTimecode(span.startMs)} — ${t.presyncStartEstimated}: ${sourceWords}`
-      : `${name}, ${t.presyncStart} ${formatTimecode(span.startMs)}`;
+      ? `${spokenName}, ${t.presyncStart} ${formatTimecode(span.startMs)} — ${t.presyncStartEstimated}: ${sourceWords}`
+      : `${spokenName}, ${t.presyncStart} ${formatTimecode(span.startMs)}`;
   const presyncName = offSession
     ? `${presyncLabel} — ${t.presyncOffSessionClip}`
     : presyncLabel;
   const baseLabel =
     placement !== null
-      ? `${name}, ${t.offsetLabel} ${placement.offset_seconds.toFixed(1)} s`
+      ? `${spokenName}, ${t.offsetLabel} ${placement.offset_seconds.toFixed(1)} s`
       : // D-080: the blue is a claim, and a claim made only in pixels is a claim half the
         // room cannot hear. Appended rather than replacing anything — where the start came
         // from and whether it is off-session are still the more important half of the
@@ -299,6 +307,8 @@ export const Clip = memo(function Clip({
               {chrome.name !== "none" ? (
                 <span className="clip__name">{name}</span>
               ) : null}
+              {/* A word break for anything that reads the text instead of looking at it.
+                  A flex row draws no box for it, so nothing moves. */}{" "}
               <ClipStatus status={status} mode={chrome.status} />
             </span>
           ) : null}

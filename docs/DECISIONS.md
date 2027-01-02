@@ -5424,6 +5424,10 @@ delt-med-projektoren-monitor på 30 % lysstyrke.
 `e2e/harness.ts`. Ingen ny infrastruktur, ingen ny CI-jobb — porten er ni prøver i en fil som
 allerede kjøres av `npm run e2e` på hver eneste PR.
 
+*2027-01-02: nå 4.14.1. Den tok med regelen `label-content-name-mismatch` (WCAG 2.5.3): teksten
+på en knapp skal finnes i navnet stemmestyring bruker. Klippene falt på den når en status sto
+skrevet ved siden av filnavnet, så statusen er nå med i klippets navn, rett etter filnavnet.*
+
 Regelsettet er **WCAG 2.1 nivå A og AA** (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`), ikke
 `best-practice`: dette er en port, og en port må være en appen faktisk kan holde grønn på hver
 commit. Skanninga går over **hele dokumentet**, ikke et undertre — `<body>` inneholder `#root`
