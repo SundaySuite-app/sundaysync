@@ -502,18 +502,21 @@ test.describe("a clip goes blue when its own analysis lands", () => {
 
     // `scanManifest()`'s files carry no `creation_time`, so both clips are placed by
     // filename order and say so (D-068).
-    const bare = `C0001.MP4, ${en.presyncSourceNone}`;
-    await expect(clip(page, CAM_A)).toHaveAttribute("aria-label", bare);
+    // While a file waits, the words drawn in its box are in the name too (WCAG 2.5.3).
+    await expect(clip(page, CAM_A)).toHaveAttribute(
+      "aria-label",
+      `C0001.MP4 ${en.waveformAnalysing}, ${en.presyncSourceNone}`,
+    );
 
     await emit(page, "prewarm:file", { file: CAM_A, ok: true });
 
     await expect(clip(page, CAM_A)).toHaveAttribute(
       "aria-label",
-      `${bare} — ${en.presyncAnalysed}`,
+      `C0001.MP4, ${en.presyncSourceNone} — ${en.presyncAnalysed}`,
     );
     await expect(clip(page, WAV)).toHaveAttribute(
       "aria-label",
-      `ZOOM0001.WAV, ${en.presyncSourceNone}`,
+      `ZOOM0001.WAV ${en.waveformAnalysing}, ${en.presyncSourceNone}`,
     );
   });
 });
