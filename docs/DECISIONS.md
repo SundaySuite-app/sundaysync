@@ -5861,7 +5861,7 @@ litt lyd forbi skjøten. Med 20 ms hale ble 2 av 3 deler kastet som `device_over
 - **Eksporten** korter inn halen på det første klippet, så to klipp aldri ligger oppå hverandre i
   samme spor. Flerspors lyddumper (D-050) overlapper helt og røres ikke.
 
-## D-105 — Flertallet av 15 punkter kan plassere et langt klipp (VENTER PÅ EIERS JA)
+## D-105 — Flertallet av 15 punkter kan plassere et langt klipp
 
 Et trekameraopptak av en konsert (3 × ca. 90 min) ga 0 av 2 kameraer plassert mot referansen. På 15
 punkter var 14 og 12 enige om samme forskyvning. Den vanlige porten leser fem punkter og lar det
@@ -5870,7 +5870,7 @@ svakeste avgjøre, så ett punkt med applaus eller stillhet kastet hele klippet.
 - **Nå:** siste prøve for klipp på minst 5 min er 15 punkter. Minst 8, og minst to tredeler av dem som
   ligger innenfor ankeret, må ligge innen 50 ms fra én troverdig klokkelinje. Medianen av PSR må
   over `min_psr × 2/3`. To avvikende punkter som er enige med hverandre, tolkes som et kutt og gir avslag.
-- **Dette løsner på hva motoren godtar**, og det er eierklasse. Skal ikke merges uten ja.
+- **Dette løsner på hva motoren godtar.** Eier sa ja til å ta det med 2027-01-02.
 - **Målt på konserten:** 3 av 3 plassert, og tre ulike referanser gir samme svar innen ca. 11 ms.
   Omklippede utgaver (tre kutt, to kutt, 30 s fjernet, byttet rekkefølge) og baklengs lyd avvises.
 - **Kjent hull:** er bare de siste ca. 5 % av en film klippet om, treffer kun ett punkt kuttet, og
