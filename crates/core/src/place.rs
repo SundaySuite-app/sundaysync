@@ -131,6 +131,111 @@ fn admissible(m: &crate::correlate::ClipMatch, clip_samples: usize, min_psr: f64
     }
 }
 
+/// What one clip-against-anchor comparison concluded.
+struct Judged {
+    m: crate::correlate::ClipMatch,
+    /// Samples of the clip the evidence covers: the whole clip, or the overlap (D-103).
+    evidence_samples: usize,
+    admitted: bool,
+}
+
+/// D-103: the shortest overlap worth judging on its own.
+///
+/// The length above which §4.3 samples a clip at spread-out points instead of tiling it, so
+/// an overlap always carries the fullest evidence the engine can ask for. It also keeps a
+/// single cut of a produced edit, which is typically shorter, from passing for a recording
+/// that merely started early.
+const MIN_OVERLAP_SECONDS: f64 = crate::correlate::WHOLE_CLIP_LIMIT_SECONDS;
+
+/// D-103: how far the overlap's own answer may sit from the segment that proposed it. Wide
+/// enough for real drift across hours, far too tight for an unrelated peak.
+const OVERLAP_AGREEMENT_SECONDS: f64 = 1.0;
+
+/// Matches a clip against an anchor and judges it, allowing for a *partial* overlap.
+///
+/// §4.3 spreads its segments over the whole clip, which silently assumes the whole clip lies
+/// inside the anchor. A camera started before the recorder, or left running after it, breaks
+/// that: the segments hanging outside have nothing to match, land anywhere, and the gate
+/// reads the scatter as "not a recording". Twenty seconds was enough to lose a whole camera.
+///
+/// So a refused match gets one more hearing. Its strongest segment proposes an offset; if
+/// that offset puts part of the clip outside the anchor, the part *inside* is matched again
+/// and judged by [`admissible`] exactly as any clip is. No threshold is different here. Only
+/// audio that had nothing to be compared with is left out of the comparison.
+fn match_and_judge(
+    correlator: &mut Correlator,
+    clip: &[f32],
+    anchor: &[f32],
+    segment_count: usize,
+    min_psr: f64,
+) -> Option<Judged> {
+    let whole = correlator.match_clip(clip, anchor, segment_count)?;
+    if admissible(&whole, clip.len(), min_psr) {
+        return Some(Judged {
+            m: whole,
+            evidence_samples: clip.len(),
+            admitted: true,
+        });
+    }
+    if let Some((m, evidence_samples)) =
+        match_overlap(correlator, &whole, clip, anchor, segment_count)
+        && admissible(&m, evidence_samples, min_psr)
+    {
+        return Some(Judged {
+            m,
+            evidence_samples,
+            admitted: true,
+        });
+    }
+    Some(Judged {
+        m: whole,
+        evidence_samples: clip.len(),
+        admitted: false,
+    })
+}
+
+/// The part of a clip that lies inside an anchor when the clip sits at `offset` samples, or
+/// `None` when that is all of it, or too little to judge.
+fn overlap_window(offset: f64, clip_len: usize, anchor_len: usize) -> Option<(usize, usize)> {
+    let lo = (-offset).max(0.0).ceil() as usize;
+    let hi = (anchor_len as f64 - offset).max(0.0).min(clip_len as f64) as usize;
+    let min = (MIN_OVERLAP_SECONDS * f64::from(ANALYSIS_RATE)) as usize;
+    (hi.saturating_sub(lo) > min && hi - lo < clip_len).then_some((lo, hi))
+}
+
+/// Re-matches only the overlapping part, with the answer expressed for the whole clip.
+fn match_overlap(
+    correlator: &mut Correlator,
+    whole: &crate::correlate::ClipMatch,
+    clip: &[f32],
+    anchor: &[f32],
+    segment_count: usize,
+) -> Option<(crate::correlate::ClipMatch, usize)> {
+    let proposal = whole
+        .segments
+        .iter()
+        .max_by(|a, b| a.psr.total_cmp(&b.psr))?
+        .offset_samples;
+    let (lo, hi) = overlap_window(proposal, clip.len(), anchor.len())?;
+    let mut m = correlator.match_clip(clip.get(lo..hi)?, anchor, segment_count)?;
+
+    for s in &mut m.segments {
+        s.start_in_clip += lo;
+        s.offset_samples -= lo as f64;
+    }
+    m.offset_samples -= lo as f64;
+    if (m.offset_samples - proposal).abs() > OVERLAP_AGREEMENT_SECONDS * f64::from(ANALYSIS_RATE) {
+        return None;
+    }
+    // A drifting clock's offset depends on where in the clip it is read. Everything
+    // downstream takes it at the middle of the *clip* (D-042), not of the overlap.
+    if let Some(d) = drift::measure(&m.segments, hi - lo) {
+        let middle_gap = clip.len() as f64 / 2.0 - (lo + hi) as f64 / 2.0;
+        m.offset_samples += d.ppm * 1e-6 * middle_gap;
+    }
+    Some((m, hi - lo))
+}
+
 /// The PSR bar [`admissible`] will hold `m` to, or `None` when no PSR can clear it.
 ///
 /// Split out of `admissible` so the refusal path can *report* the bar it applied
@@ -283,9 +388,17 @@ pub fn place(
         }
 
         let audio = candidate.audio.load()?;
-        match correlator.match_clip(audio.samples(), ref_audio.samples(), segment_count) {
+        match match_and_judge(
+            &mut correlator,
+            audio.samples(),
+            ref_audio.samples(),
+            segment_count,
+            min_psr,
+        ) {
             // D-045: PSR alone is not sufficient evidence — see `admissible`.
-            Some(m) if admissible(&m, audio.len(), min_psr) => {
+            Some(Judged {
+                m, admitted: true, ..
+            }) => {
                 placements.push(build_placement(Resolved {
                     candidate,
                     offset_samples: m.offset_samples,
@@ -298,12 +411,17 @@ pub fn place(
                 }));
             }
             other => {
-                if let Some(m) = other {
+                if let Some(Judged {
+                    m,
+                    evidence_samples,
+                    ..
+                }) = other
+                {
                     note_rejection(
                         &mut rejected,
                         candidate.path(),
                         &m,
-                        audio.len(),
+                        evidence_samples,
                         min_psr,
                         m.offset_samples / f64::from(ANALYSIS_RATE),
                     );
@@ -383,13 +501,23 @@ pub fn place(
                         }
                     }
                 };
-                let Some(m) = correlator.match_clip(audio.samples(), anchor_samples, segment_count)
+                let Some(Judged {
+                    m,
+                    evidence_samples,
+                    admitted,
+                }) = match_and_judge(
+                    &mut correlator,
+                    audio.samples(),
+                    anchor_samples,
+                    segment_count,
+                    min_psr,
+                )
                 else {
                     continue;
                 };
                 // D-045: same gates as pass 1 — an inadmissible anchor match is a
                 // non-match; the next anchor may still produce a real one.
-                if !admissible(&m, audio.len(), min_psr) {
+                if !admitted {
                     // D-098: still the closest this clip came via this anchor. The offset
                     // is expressed in sequence time (anchor's own offset plus the lag), so
                     // a reported near-miss is comparable with the placements around it.
@@ -397,7 +525,7 @@ pub fn place(
                         &mut rejected,
                         candidate.path(),
                         &m,
-                        audio.len(),
+                        evidence_samples,
                         min_psr,
                         anchor_offset + m.offset_samples / f64::from(ANALYSIS_RATE),
                     );

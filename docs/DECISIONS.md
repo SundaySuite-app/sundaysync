@@ -5832,3 +5832,21 @@ SundayRec. Eieren valgte å gå rett på 9.0.x i stedet for å vente.
   9.0.1-sidecarene: 120 grønne. CI-motorjobben bruker fortsatt runnerens apt-ffmpeg (upinnet, se
   notatet i `ci.yml`). Det er den bundlede sidecaren som når brukerne, og den er 9.0.1.
 - **Før stabil:** synk av et kjent klipp og en eksport fra beta-bygget (sjekkpunktet i runden).
+
+## D-103 — Et klipp som stikker utenfor referansen, dømmes på delen som overlapper
+
+Motoren spredte fem segmenter over hele klippet og krevde at alle stemte. Det forutsetter at hele
+klippet ligger inni referansen. Startet et kamera 20 s før opptakeren, hadde det første segmentet
+ingenting å treffe, spredningen ble lest som «ikke et opptak», og hele kameraet ble avvist. Motoren
+hadde da allerede funnet riktig forskyvning på 0,05 ms nær. Ingen fixture hadde et slikt klipp.
+
+- **Nå:** et avvist treff får én prøve til. Det sterkeste segmentet foreslår en forskyvning. Ligger
+  deler av klippet da utenfor ankeret, matches bare overlappet på nytt, med samme `admissible`.
+  Ingen terskel er endret. Forslaget og svaret må være enige innen 1 s.
+- **Overlappet må være over 45 s.** Kortere gir for lite bevis, og et enkelt kutt i en ferdigredigert
+  film skal ikke kunne se ut som et opptak som startet tidlig.
+- **Bevis:** ekte konsertlyd med kjent fasit, 1 av 5 plassert før og 5 av 5 etter.
+  `tests/partial_overlap.rs` dekker tidlig start, sen slutt, drift og urelatert lyd.
+- **Gjenstår:** overlapper klippet så lite at ingen av de fem segmentene treffer overlappet, blir
+  det fortsatt avvist. Ett stille eller forstyrret segment midt i et klipp kan også velte hele
+  klippet. Det er et terskelspørsmål og er ikke rørt her.
