@@ -303,6 +303,8 @@ pub fn export_with_options(
             .then_with(|| a.file.cmp(&b.file))
     });
 
+    trim_sequential_tails(&mut clips, timebase);
+
     let xml = render(
         result,
         &clips,
@@ -313,6 +315,24 @@ pub fn export_with_options(
     );
 
     Ok(Export { xml, clips })
+}
+
+/// D-104: ends a clip where the next one on its lane begins, when the two only graze.
+///
+/// Placement keeps camera chapters whose tails run slightly into each other, but one track
+/// cannot hold two clips at once. Anything overlapping by more than that slack is a
+/// deliberate multitrack dump (D-050) and is left alone. Expects `clips` sorted by offset.
+fn trim_sequential_tails(clips: &mut [ExportedClip], timebase: u32) {
+    let slack = (crate::place::SEQUENTIAL_SLACK_SECONDS * f64::from(timebase)).ceil() as i64;
+    let mut next_start: BTreeMap<i32, i64> = BTreeMap::new();
+    for clip in clips.iter_mut().rev() {
+        if let Some(next) = next_start.insert(clip.lane, clip.offset_ticks) {
+            let over = clip.offset_ticks + clip.duration_ticks - next;
+            if over > 0 && over <= slack && next > clip.offset_ticks {
+                clip.duration_ticks -= over;
+            }
+        }
+    }
 }
 
 /// Writes the document.
@@ -749,6 +769,20 @@ mod tests {
         assert!(lane_of("cam a") > 0, "video belongs on a positive lane");
         assert!(lane_of("cam-b") > 0);
         assert_ne!(lane_of("cam a"), lane_of("cam-b"), "one lane per camera");
+    }
+
+    #[test]
+    fn a_chapter_tail_ends_where_the_next_chapter_starts() {
+        let (mut result, mut durations) = camera_only_sample();
+        result.placements[1].device = "cam-a".into();
+        result.placements[1].offset_seconds = 600.0;
+        durations.insert(PathBuf::from("/media/cam-a.mp4"), 600.1);
+        let out = export(&result, &durations, "chapters").unwrap();
+        let first = &out.clips[0];
+        assert_eq!(
+            first.offset_ticks + first.duration_ticks,
+            out.clips[1].offset_ticks
+        );
     }
 
     /// A shoot with no recorder: three cameras, so §4.4's "longest audio duration" lands

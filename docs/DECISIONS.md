@@ -5836,3 +5836,48 @@ SundayRec. Eieren valgte å gå rett på 9.0.x i stedet for å vente.
   9.0.1-sidecarene: 120 grønne. CI-motorjobben bruker fortsatt runnerens apt-ffmpeg (upinnet, se
   notatet i `ci.yml`). Det er den bundlede sidecaren som når brukerne, og den er 9.0.1.
 - **Før stabil:** synk av et kjent klipp og en eksport fra beta-bygget (sjekkpunktet i runden).
+
+## D-103 — Et klipp som stikker utenfor referansen, dømmes på delen som overlapper
+
+Motoren spredte fem segmenter over hele klippet og krevde at alle stemte. Det forutsetter at hele
+klippet ligger inni referansen. Startet et kamera 20 s før opptakeren, hadde det første segmentet
+ingenting å treffe, spredningen ble lest som «ikke et opptak», og hele kameraet ble avvist. Motoren
+hadde da allerede funnet riktig forskyvning på 0,05 ms nær. Ingen fixture hadde et slikt klipp.
+
+- **Nå:** et avvist treff får én prøve til. Det sterkeste segmentet foreslår en forskyvning. Ligger
+  deler av klippet da utenfor ankeret, matches bare overlappet på nytt, med samme `admissible`.
+  Ingen terskel er endret. Forslaget og svaret må være enige innen 1 s.
+- **Overlappet må være over 45 s.** Kortere gir for lite bevis, og et enkelt kutt i en ferdigredigert
+  film skal ikke kunne se ut som et opptak som startet tidlig.
+- **Bevis:** ekte konsertlyd med kjent fasit, 1 av 5 plassert før og 5 av 5 etter.
+  `tests/partial_overlap.rs` dekker tidlig start, sen slutt, drift og urelatert lyd.
+- **Gjenstår:** overlapper klippet så lite at ingen av de fem segmentene treffer overlappet, blir
+  det fortsatt avvist. Ett stille eller forstyrret segment midt i et klipp kan også velte hele
+  klippet. Det er et terskelspørsmål og er ikke rørt her.
+
+## D-104 — Delte kameraopptak tåler at halene så vidt overlapper
+
+`evict_device_overlaps` hadde null slingringsmonn. Kameraer som deler et langt opptak, skriver gjerne
+litt lyd forbi skjøten. Med 20 ms hale ble 2 av 3 deler kastet som `device_overlap`, også ved PSR over 90.
+
+- **Nå:** opptil 0,5 s overlapp mellom klipp fra samme enhet regnes som at de følger etter hverandre.
+  Større overlapp avvises som før.
+- **Eksporten** korter inn halen på det første klippet, så to klipp aldri ligger oppå hverandre i
+  samme spor. Flerspors lyddumper (D-050) overlapper helt og røres ikke.
+
+## D-105 — Flertallet av 15 punkter kan plassere et langt klipp
+
+Et trekameraopptak av en konsert (3 × ca. 90 min) ga 0 av 2 kameraer plassert mot referansen. På 15
+punkter var 14 og 12 enige om samme forskyvning. Den vanlige porten leser fem punkter og lar det
+svakeste avgjøre, så ett punkt med applaus eller stillhet kastet hele klippet.
+
+- **Nå:** siste prøve for klipp på minst 5 min er 15 punkter. Minst 8, og minst to tredeler av dem som
+  ligger innenfor ankeret, må ligge innen 50 ms fra én troverdig klokkelinje. Medianen av PSR må
+  over `min_psr × 2/3`. To avvikende punkter som er enige med hverandre, tolkes som et kutt og gir avslag.
+- **Dette løsner på hva motoren godtar.** Eier sa ja til å ta det med 2027-01-02.
+- **Målt på konserten:** 3 av 3 plassert, og tre ulike referanser gir samme svar innen ca. 11 ms.
+  Omklippede utgaver (tre kutt, to kutt, 30 s fjernet, byttet rekkefølge) og baklengs lyd avvises.
+- **Kjent hull:** er bare de siste ca. 5 % av en film klippet om, treffer kun ett punkt kuttet, og
+  filmen plasseres. Den delen ligger da feil.
+- **Driftmålingen er upresis her.** Punktene spriker noen titalls ms, så den kan bomme med rundt
+  10 ppm, omtrent ett bilde i slutten av 90 min.
